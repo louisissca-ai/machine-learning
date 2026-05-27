@@ -1,256 +1,245 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib
-matplotlib.use('Agg')  # 非交互式后端，适合脚本运行
+matplotlib.use('Agg')
 
 from sklearn.datasets import make_blobs
 from sklearn.linear_model import LogisticRegression
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.svm import LinearSVC
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedKFold
 from sklearn.metrics import (accuracy_score, recall_score, f1_score,
-                              roc_curve, auc, classification_report)
+                              confusion_matrix, roc_curve, auc,
+                              classification_report)
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.preprocessing import StandardScaler
 import os
+import csv
 
-# ============================================================
-# 1. 数据加载
-# ============================================================
-X, y = make_blobs(
-    n_samples=300, n_features=2, centers=2,
-    random_state=42
-)
-X_vis = X
-print(f"使用 make_blobs 生成数据集，样本数={X.shape[0]}，特征数={X.shape[1]}")
-
-# 确保可视化用的特征恰好是2维
-if X.shape[1] < 2:
-    raise ValueError("特征维度不足，至少需要2个特征")
-if X.shape[1] > 2:
-    print(f"特征维度为 {X.shape[1]}，取前两维进行决策边界可视化")
-
-# ============================================================
-# 2. 数据可视化
-# ============================================================
 output_dir = os.path.dirname(os.path.abspath(__file__))
 
-plt.figure(figsize=(7, 5))
-classes = np.unique(y)
-cmap = plt.get_cmap('Set1', len(classes))
-for i, cls in enumerate(classes):
-    mask = y == cls
-    plt.scatter(X_vis[mask, 0], X_vis[mask, 1],
-                color=cmap(i), edgecolors='k', alpha=0.7, label=f'Class {cls}')
-plt.title('Dataset Visualization')
-plt.xlabel('Feature 1')
-plt.ylabel('Feature 2')
-plt.legend()
-plt.tight_layout()
-plt.savefig(os.path.join(output_dir, 'dataset_visualization.png'), dpi=120)
-plt.close()
-print("已保存: dataset_visualization.png")
-
-# ============================================================
-# 3. 训练集 / 测试集划分
-# ============================================================
-X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.2, random_state=42, stratify=y
+# ── 1. 数据生成（有重叠，非完美分离）────────────────────────────────────────
+X, y = make_blobs(
+    n_samples=300, n_features=2, centers=2,
+    cluster_std=2.8, random_state=42
 )
-X_vis_train, X_vis_test = X_train[:, :2], X_test[:, :2]
+print(f"Dataset: {X.shape[0]} samples, {X.shape[1]} features")
 
-print(f"\n训练集: {X_train.shape[0]} 条，测试集: {X_test.shape[0]} 条")
+# ── 2. 5折交叉验证 ───────────────────────────────────────────────────────────
+skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
 
-# 标准化（SVM 对尺度敏感）
-scaler = StandardScaler()
-X_train_s = scaler.fit_transform(X_train)
-X_test_s  = scaler.transform(X_test)
-X_vis_train_s = X_train_s[:, :2]
-X_vis_test_s  = X_test_s[:, :2]
+# 存储每折结果
+fold_results = []   # list of dict per fold
+all_coefs = {m: [] for m in ['LR', 'LDA', 'SVM']}
 
-# ============================================================
-# 4. 模型定义与训练
-# ============================================================
-lr  = LogisticRegression(max_iter=1000, random_state=42)
-lda = LinearDiscriminantAnalysis()
-svm_raw = LinearSVC(max_iter=5000, random_state=42)
-svm = CalibratedClassifierCV(svm_raw)   # 包装使其支持 predict_proba / ROC
+for fold_idx, (train_idx, test_idx) in enumerate(skf.split(X, y), 1):
+    X_train, X_test = X[train_idx], X[test_idx]
+    y_train, y_test = y[train_idx], y[test_idx]
 
-lr.fit(X_train_s, y_train)
-lda.fit(X_train_s, y_train)
-svm.fit(X_train_s, y_train)
+    scaler = StandardScaler()
+    X_tr = scaler.fit_transform(X_train)
+    X_te = scaler.transform(X_test)
 
-models = {
-    'Logistic Regression (LR)': lr,
-    'Linear Discriminant Analysis (LDA)': lda,
-    'Support Vector Machine (SVM)': svm,
-}
-short_names = ['LR', 'LDA', 'SVM']
+    lr  = LogisticRegression(max_iter=1000, random_state=42)
+    lda = LinearDiscriminantAnalysis()
+    svm_raw = LinearSVC(max_iter=5000, random_state=42)
+    svm = CalibratedClassifierCV(svm_raw)
 
-# ============================================================
-# 5. 评估指标
-# ============================================================
-print("\n" + "=" * 60)
-results = {}
-for (name, model) in models.items():
-    y_pred = model.predict(X_test_s)
-    acc = accuracy_score(y_test, y_pred)
-    rec = recall_score(y_test, y_pred, average='weighted', zero_division=0)
-    f1  = f1_score(y_test, y_pred, average='weighted', zero_division=0)
-    results[name] = dict(model=model, y_pred=y_pred,
-                         accuracy=acc, recall=rec, f1=f1)
-    print(f"\n[{name}]")
-    print(f"  准确率 Accuracy : {acc:.4f}")
-    print(f"  查全率 Recall   : {rec:.4f}")
-    print(f"  F1 Score        : {f1:.4f}")
-    print(classification_report(y_test, y_pred, zero_division=0))
+    lr.fit(X_tr, y_train)
+    lda.fit(X_tr, y_train)
+    svm.fit(X_tr, y_train)
 
-# ============================================================
-# 6. 决策边界可视化（使用前两个特征 + 标准化空间）
-# ============================================================
-def plot_decision_boundary(model, X_2d_train, X_2d_test, y_test_vals,
-                            scaler_2d, ax, title):
-    h = 0.05
-    x_min, x_max = X_2d_test[:, 0].min() - .5, X_2d_test[:, 0].max() + .5
-    y_min, y_max = X_2d_test[:, 1].min() - .5, X_2d_test[:, 1].max() + .5
-    xx, yy = np.meshgrid(np.arange(x_min, x_max, h),
-                          np.arange(y_min, y_max, h))
-    grid = np.c_[xx.ravel(), yy.ravel()]
+    models = {'LR': lr, 'LDA': lda, 'SVM': svm}
 
-    # 若原始模型训练时用了更多特征，需要补零列
-    n_extra = model.n_features_in_ - 2 if hasattr(model, 'n_features_in_') else 0
-    if n_extra > 0:
-        grid = np.hstack([grid, np.zeros((grid.shape[0], n_extra))])
+    # 系数提取（w1, w2, w0）
+    for name, mdl in [('LR', lr), ('LDA', lda)]:
+        coef = mdl.coef_[0]
+        intercept = mdl.intercept_[0]
+        all_coefs[name].append([coef[0], coef[1], intercept])
+    # SVM 内部 base estimator
+    base_svm = svm.calibrated_classifiers_[0].estimator
+    all_coefs['SVM'].append([base_svm.coef_[0][0], base_svm.coef_[0][1], base_svm.intercept_[0]])
 
-    Z = model.predict(grid)
-    Z = Z.reshape(xx.shape)
+    fold_data = {
+        'fold': fold_idx,
+        'X_train': X_tr, 'X_test': X_te,
+        'y_train': y_train, 'y_test': y_test,
+        'scaler': scaler,
+        'models': models,
+        'X_orig_train': X_train, 'X_orig_test': X_test,
+    }
 
-    n_cls = len(np.unique(y_test_vals))
-    cmap_bg = plt.get_cmap('Pastel1', n_cls)
-    cmap_pt = plt.get_cmap('Set1', n_cls)
+    # 性能指标
+    for mname, mdl in models.items():
+        y_pred = mdl.predict(X_te)
+        fold_data[f'{mname}_pred'] = y_pred
+        fold_data[f'{mname}_acc']  = accuracy_score(y_test, y_pred)
+        fold_data[f'{mname}_rec']  = recall_score(y_test, y_pred, average='weighted', zero_division=0)
+        fold_data[f'{mname}_f1']   = f1_score(y_test, y_pred, average='weighted', zero_division=0)
+        fold_data[f'{mname}_cm']   = confusion_matrix(y_test, y_pred)
+        fold_data[f'{mname}_proba'] = mdl.predict_proba(X_te)[:, 1]
 
-    ax.contourf(xx, yy, Z, alpha=0.4, cmap=cmap_bg)
-    for i, cls in enumerate(np.unique(y_test_vals)):
-        mask = y_test_vals == cls
-        ax.scatter(X_2d_test[mask, 0], X_2d_test[mask, 1],
-                   color=cmap_pt(i), edgecolors='k', s=30, alpha=0.8,
-                   label=f'Class {cls}')
-    ax.set_title(title)
-    ax.set_xlabel('Feature 1 (scaled)')
-    ax.set_ylabel('Feature 2 (scaled)')
-    ax.legend(fontsize=8)
+    fold_results.append(fold_data)
 
-scaler_2d = StandardScaler()
-X_vis_train_s2 = scaler_2d.fit_transform(X_vis_train)
-X_vis_test_s2  = scaler_2d.transform(X_vis_test)
+# ── 3. 绘图函数 ──────────────────────────────────────────────────────────────
+def plot_scatter(ax, X, y, title):
+    colors = {0: 'red', 1: 'green'}
+    markers = {0: 'o', 1: '^'}
+    for cls in np.unique(y):
+        mask = y == cls
+        ax.scatter(X[mask, 0], X[mask, 1],
+                   c=colors[cls], marker=markers[cls],
+                   s=20, alpha=0.7, edgecolors='none', label=f'Class {cls}')
+    ax.set_title(title, fontsize=9)
+    ax.legend(fontsize=7, markerscale=0.8)
+    ax.tick_params(labelsize=7)
 
-# 只用前两个特征重新训练简化版（仅用于绘图）
-lr_2d  = LogisticRegression(max_iter=1000, random_state=42).fit(X_vis_train_s2, y_train)
-lda_2d = LinearDiscriminantAnalysis().fit(X_vis_train_s2, y_train)
-svm_2d = CalibratedClassifierCV(LinearSVC(max_iter=5000, random_state=42))
-svm_2d.fit(X_vis_train_s2, y_train)
 
-fig, axes = plt.subplots(1, 3, figsize=(18, 5))
-for ax, (name, mdl_2d), sname in zip(
-        axes,
-        [('LR', lr_2d), ('LDA', lda_2d), ('SVM', svm_2d)],
-        short_names):
-    plot_decision_boundary(mdl_2d, X_vis_train_s2, X_vis_test_s2,
-                            y_test, scaler_2d, ax, f'{sname} Decision Boundary')
+def plot_decision_boundary_with_lines(ax, models_dict, X_tr, X_te, y_te, title):
+    """在散点图上叠加三条决策边界线"""
+    colors_pt = {0: 'red', 1: 'green'}
+    markers_pt = {0: 'o', 1: '^'}
+    for cls in np.unique(y_te):
+        mask = y_te == cls
+        ax.scatter(X_te[mask, 0], X_te[mask, 1],
+                   c=colors_pt[cls], marker=markers_pt[cls],
+                   s=20, alpha=0.7, edgecolors='none')
 
-plt.suptitle('Decision Boundaries Comparison (LR vs LDA vs SVM)', fontsize=14)
-plt.tight_layout()
-plt.savefig(os.path.join(output_dir, 'decision_boundaries.png'), dpi=120)
-plt.close()
-print("\n已保存: decision_boundaries.png")
+    x_min, x_max = X_te[:, 0].min() - .5, X_te[:, 0].max() + .5
+    line_colors = {'LR': 'blue', 'LDA': 'orange', 'SVM': 'green'}
+    line_styles = {'LR': '-', 'LDA': '--', 'SVM': ':'}
 
-# ============================================================
-# 7. 分类器性能对比柱状图
-# ============================================================
-metrics_keys   = ['accuracy', 'recall', 'f1']
-metrics_labels = ['Accuracy', 'Recall', 'F1 Score']
-model_keys = list(models.keys())
+    for mname, mdl in models_dict.items():
+        if isinstance(mdl, CalibratedClassifierCV):
+            base = mdl.calibrated_classifiers_[0].estimator
+            coef = base.coef_[0]
+            intercept = base.intercept_[0]
+        else:
+            coef = mdl.coef_[0]
+            intercept = mdl.intercept_[0]
+        if abs(coef[1]) > 1e-10:
+            xs = np.array([x_min, x_max])
+            ys = -(coef[0] * xs + intercept) / coef[1]
+            ax.plot(xs, ys, color=line_colors[mname],
+                    linestyle=line_styles[mname], lw=1.5, label=mname)
 
-x = np.arange(len(short_names))
-width = 0.25
-fig, ax = plt.subplots(figsize=(10, 6))
-colors = ['steelblue', 'coral', 'mediumseagreen']
+    ax.set_title(title, fontsize=9)
+    ax.legend(fontsize=7)
+    ax.tick_params(labelsize=7)
 
-for i, (mk, ml) in enumerate(zip(metrics_keys, metrics_labels)):
-    vals = [results[k][mk] for k in model_keys]
-    bars = ax.bar(x + i * width, vals, width, label=ml,
-                  color=colors[i], alpha=0.85, edgecolor='k')
-    for bar, v in zip(bars, vals):
-        ax.text(bar.get_x() + bar.get_width() / 2., bar.get_height() + 0.005,
-                f'{v:.3f}', ha='center', va='bottom', fontsize=9)
 
-ax.set_xticks(x + width)
-ax.set_xticklabels(short_names)
-ax.set_ylim(0, 1.15)
-ax.set_xlabel('Model')
-ax.set_ylabel('Score')
-ax.set_title('Classifier Performance Comparison')
-ax.legend()
-ax.grid(axis='y', alpha=0.3)
-plt.tight_layout()
-plt.savefig(os.path.join(output_dir, 'performance_comparison.png'), dpi=120)
-plt.close()
-print("已保存: performance_comparison.png")
+def plot_confusion_matrix(ax, cm, title):
+    im = ax.imshow(cm, interpolation='nearest', cmap='viridis')
+    plt.colorbar(im, ax=ax)
+    ax.set_title(title, fontsize=9)
+    ax.set_xlabel('Predicted', fontsize=8)
+    ax.set_ylabel('True', fontsize=8)
+    tick_marks = np.arange(2)
+    ax.set_xticks(tick_marks)
+    ax.set_yticks(tick_marks)
+    ax.tick_params(labelsize=7)
+    for i in range(2):
+        for j in range(2):
+            ax.text(j, i, str(cm[i, j]), ha='center', va='center',
+                    color='white' if cm[i, j] < cm.max() / 2 else 'black', fontsize=9)
 
-# ============================================================
-# 8. ROC 曲线
-# ============================================================
-n_classes = len(np.unique(y))
-fig, ax = plt.subplots(figsize=(8, 6))
-plot_colors = ['royalblue', 'tomato', 'forestgreen']
 
-for (name, model), color, sname in zip(models.items(), plot_colors, short_names):
-    if n_classes == 2:
-        # 二分类：直接用正类概率
-        y_score = model.predict_proba(X_test_s)[:, 1]
-        fpr, tpr, _ = roc_curve(y_test, y_score)
+def plot_roc(ax, fold_data, title):
+    colors = {'LR': 'blue', 'LDA': 'orange', 'SVM': 'green'}
+    for mname in ['LR', 'LDA', 'SVM']:
+        fpr, tpr, _ = roc_curve(fold_data['y_test'], fold_data[f'{mname}_proba'])
         roc_auc = auc(fpr, tpr)
-        ax.plot(fpr, tpr, color=color, lw=2,
-                label=f'{sname} (AUC = {roc_auc:.3f})')
-    else:
-        # 多分类：macro OvR
-        from sklearn.preprocessing import label_binarize
-        y_bin = label_binarize(y_test, classes=np.unique(y))
-        y_score = model.predict_proba(X_test_s)
-        aucs = []
-        for ci in range(n_classes):
-            fpr_i, tpr_i, _ = roc_curve(y_bin[:, ci], y_score[:, ci])
-            aucs.append(auc(fpr_i, tpr_i))
-        mean_auc = np.mean(aucs)
-        ax.plot([], [], color=color, lw=2,
-                label=f'{sname} (macro AUC = {mean_auc:.3f})')
+        ax.plot(fpr, tpr, color=colors[mname], lw=1.5,
+                label=f'{mname} (AUC={roc_auc:.3f})')
+    ax.plot([0, 1], [0, 1], 'k--', lw=1)
+    ax.set_xlim([0, 1]); ax.set_ylim([0, 1.05])
+    ax.set_xlabel('FPR', fontsize=8); ax.set_ylabel('TPR', fontsize=8)
+    ax.set_title(title, fontsize=9)
+    ax.legend(fontsize=7)
+    ax.tick_params(labelsize=7)
 
-ax.plot([0, 1], [0, 1], 'k--', lw=1, label='Random')
-ax.set_xlim([0, 1])
-ax.set_ylim([0, 1.05])
-ax.set_xlabel('False Positive Rate')
-ax.set_ylabel('True Positive Rate')
-ax.set_title('ROC Curves Comparison (LR vs LDA vs SVM)')
-ax.legend(loc='lower right')
-ax.grid(alpha=0.3)
-plt.tight_layout()
-plt.savefig(os.path.join(output_dir, 'roc_curves.png'), dpi=120)
-plt.close()
-print("已保存: roc_curves.png")
 
-# ============================================================
-# 9. 汇总输出
-# ============================================================
-print("\n" + "=" * 60)
-print("实验完成！生成文件：")
-for f in ['dataset_visualization.png', 'decision_boundaries.png',
-          'performance_comparison.png', 'roc_curves.png']:
-    print(f"  experiment1/{f}")
+# ── 4. 每折生成一张 3×2 图 ───────────────────────────────────────────────────
+for fd in fold_results:
+    fold_idx = fd['fold']
+    fig, axes = plt.subplots(3, 2, figsize=(10, 12))
+    fig.suptitle(f'第 {fold_idx} 折实验结果', fontsize=13, y=0.98)
 
-print("\n性能汇总 (测试集):")
-header = f"{'Model':<35} {'Accuracy':>10} {'Recall':>10} {'F1':>10}"
-print(header)
-print("-" * len(header))
-for (name, res), sname in zip(results.items(), short_names):
-    print(f"{sname+' ('+name+')':<35} "
-          f"{res['accuracy']:>10.4f} {res['recall']:>10.4f} {res['f1']:>10.4f}")
+    # Row 0: 散点图 + LR混淆矩阵
+    plot_scatter(axes[0, 0], fd['X_test'], fd['y_test'], '测试集散点图')
+    plot_confusion_matrix(axes[0, 1], fd['LR_cm'], '逻辑回归混淆矩阵')
+
+    # Row 1: 决策边界 + LDA混淆矩阵
+    plot_decision_boundary_with_lines(
+        axes[1, 0], fd['models'],
+        fd['X_train'], fd['X_test'], fd['y_test'], '决策边界')
+    plot_confusion_matrix(axes[1, 1], fd['LDA_cm'], '线性判别分析混淆矩阵')
+
+    # Row 2: ROC曲线 + SVM混淆矩阵
+    plot_roc(axes[2, 0], fd, 'ROC 曲线')
+    plot_confusion_matrix(axes[2, 1], fd['SVM_cm'], '支持向量机混淆矩阵')
+
+    plt.tight_layout()
+    path = os.path.join(output_dir, f'fold{fold_idx}_results.png')
+    plt.savefig(path, dpi=120, bbox_inches='tight')
+    plt.close()
+    print(f"Saved: {path}")
+
+# ── 5. 打印参数表（Table A.x 参数表）────────────────────────────────────────
+print("\n" + "=" * 65)
+for fold_idx, fd in enumerate(fold_results, 1):
+    print(f"\nTable A.{2*fold_idx-1}  第{fold_idx}折实验系数表")
+    print(f"{'模型':<12} {'w1':>14} {'w2':>14} {'w0':>14}")
+    print("-" * 56)
+    for mname in ['LR', 'LDA', 'SVM']:
+        coefs = all_coefs[mname][fold_idx - 1]
+        mfull = {'LR': '逻辑回归', 'LDA': '线性判别分析', 'SVM': '支持向量机'}[mname]
+        print(f"{mfull:<12} {coefs[0]:>14.8f} {coefs[1]:>14.8f} {coefs[2]:>14.8f}")
+
+# ── 6. 打印性能表（Table A.x 性能对比表）────────────────────────────────────
+    print(f"\nTable A.{2*fold_idx}  第{fold_idx}折性能对比表")
+    header = f"{'':8} {'类别':>4} {'准确率':>8} {'召回率':>8} {'F1-score':>10} {'总计':>6}"
+    print(header)
+    print("-" * 50)
+    for mname in ['LR', 'LDA', 'SVM']:
+        mfull = {'LR': '逻辑回归', 'LDA': '线性判别分析', 'SVM': '支持向量机'}[mname]
+        y_pred = fd[f'{mname}_pred']
+        y_test = fd['y_test']
+        report = classification_report(y_test, y_pred, output_dict=True, zero_division=0)
+        print(f"{mfull}")
+        for cls in ['0', '1']:
+            r = report[cls]
+            n = int(r['support'])
+            print(f"{'':8} {cls:>4} {r['precision']:>8.3f} {r['recall']:>8.3f} {r['f1-score']:>10.3f} {n:>6}")
+        wa = report['weighted avg']
+        n_total = int(report['macro avg']['support'])
+        print(f"{'':8} {'三折末':>4} {wa['precision']:>8.3f} {wa['recall']:>8.3f} {wa['f1-score']:>10.3f} {n_total:>6}")
+        print()
+
+    # Save coefs CSV
+    coef_path = os.path.join(output_dir, f'coefs_fold{fold_idx}.csv')
+    with open(coef_path, 'w', newline='', encoding='utf-8') as f:
+        w = csv.writer(f)
+        w.writerow(['模型', 'w1', 'w2', 'w0'])
+        for mname in ['LR', 'LDA', 'SVM']:
+            mfull = {'LR': '逻辑回归', 'LDA': '线性判别分析', 'SVM': '支持向量机'}[mname]
+            coefs = all_coefs[mname][fold_idx - 1]
+            w.writerow([mfull, coefs[0], coefs[1], coefs[2]])
+
+    # Save performance CSV
+    perf_path = os.path.join(output_dir, f'performance_fold{fold_idx}.csv')
+    with open(perf_path, 'w', newline='', encoding='utf-8') as f:
+        w = csv.writer(f)
+        w.writerow(['模型', '类别', 'precision', 'recall', 'f1-score', 'support'])
+        for mname in ['LR', 'LDA', 'SVM']:
+            mfull = {'LR': '逻辑回归', 'LDA': '线性判别分析', 'SVM': '支持向量机'}[mname]
+            y_pred = fd[f'{mname}_pred']
+            y_test = fd['y_test']
+            report = classification_report(y_test, y_pred, output_dict=True, zero_division=0)
+            for cls in ['0', '1']:
+                r = report[cls]
+                w.writerow([mfull, cls, r['precision'], r['recall'], r['f1-score'], int(r['support'])])
+            wa = report['weighted avg']
+            w.writerow([mfull, 'weighted avg', wa['precision'], wa['recall'], wa['f1-score'], int(report['macro avg']['support'])])
+
+print("\n实验完成！")
