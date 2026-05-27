@@ -1,7 +1,7 @@
 import numpy as np
-import pandas as pd
 from matplotlib import pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
+from sklearn.datasets import make_blobs
 from sklearn.decomposition import PCA
 from sklearn.cluster import KMeans, DBSCAN
 from sklearn.preprocessing import StandardScaler
@@ -12,18 +12,11 @@ from sklearn.metrics import (
 )
 
 # ── 1. Load dataset ──────────────────────────────────────────────────────────
-DATA_PATH = "/bohr/clustering-data-fdyl/v1/clustering_dataset.csv"
-df = pd.read_csv(DATA_PATH)
-print(f"Dataset shape: {df.shape}")
-print(df.head())
-
-# Separate features and true labels (last column assumed to be label)
-if df.iloc[:, -1].dtype in [object, "category"] or df.iloc[:, -1].nunique() < 20:
-    y_true = df.iloc[:, -1].values
-    X = df.iloc[:, :-1].values
-else:
-    y_true = None
-    X = df.values
+X, y_true = make_blobs(
+    n_samples=300, n_features=5, centers=4,
+    random_state=42
+)
+print(f"Dataset shape: {X.shape}")
 
 # Standardize
 scaler = StandardScaler()

@@ -3,7 +3,7 @@ import matplotlib.pyplot as plt
 import matplotlib
 matplotlib.use('Agg')  # 非交互式后端，适合脚本运行
 
-from sklearn.datasets import make_classification
+from sklearn.datasets import make_blobs
 from sklearn.linear_model import LogisticRegression
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.svm import LinearSVC
@@ -17,28 +17,12 @@ import os
 # ============================================================
 # 1. 数据加载
 # ============================================================
-DATA_PATH = '/bohr/linear-data-1qcn/v1/linear_classification_dataset.csv'
-
-try:
-    import pandas as pd
-    df = pd.read_csv(DATA_PATH)
-    X = df.iloc[:, :-1].values
-    y = df.iloc[:, -1].values
-    # 若标签是字符串，转为整数
-    if y.dtype == object:
-        from sklearn.preprocessing import LabelEncoder
-        y = LabelEncoder().fit_transform(y)
-    print(f"成功加载数据集: {DATA_PATH}，样本数={X.shape[0]}，特征数={X.shape[1]}")
-    # 若特征超过2维，只取前两维用于可视化
-    X_vis = X[:, :2]
-except Exception:
-    print("未找到指定数据集，使用 make_classification 生成模拟数据")
-    X, y = make_classification(
-        n_samples=500, n_features=2, n_redundant=0,
-        n_informative=2, n_clusters_per_class=1,
-        random_state=42
-    )
-    X_vis = X
+X, y = make_blobs(
+    n_samples=300, n_features=2, centers=2,
+    random_state=42
+)
+X_vis = X
+print(f"使用 make_blobs 生成数据集，样本数={X.shape[0]}，特征数={X.shape[1]}")
 
 # 确保可视化用的特征恰好是2维
 if X.shape[1] < 2:
